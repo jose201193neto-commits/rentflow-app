@@ -1,11 +1,11 @@
-'use client'
+﻿'use client'
 import { useState, useEffect, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase'
 import type { User } from '@supabase/supabase-js'
 import type { Tenant } from '@/lib/types'
 
-type Tab = 'overview' | 'properties' | 'tenants' | 'publish' | 'calendar' | 'documents'
+type Tab = 'overview' | 'houses' | 'tenants' | 'publish' | 'calendar' | 'documents' | 'expenses' | 'profit'
 
 type Property = {
   id: string
@@ -36,11 +36,13 @@ type Room = {
 
 const TABS: { id: Tab; label: string; icon: string }[] = [
   { id: 'overview',    label: 'Overview',    icon: '📊' },
-  { id: 'properties',  label: 'Properties',  icon: '🏠' },
-  { id: 'tenants',     label: 'Tenants',     icon: '👥' },
-  { id: 'publish',     label: 'Publish',     icon: '📢' },
-  { id: 'calendar',    label: 'Calendar',    icon: '📅' },
-  { id: 'documents',   label: 'Documents',   icon: '📄' },
+  { id: 'houses',    label: 'Houses',    icon: '🏠' },
+  { id: 'tenants',   label: 'Tenants',   icon: '👥' },
+  { id: 'publish',   label: 'Publish',   icon: '📢' },
+  { id: 'calendar',  label: 'Calendar',  icon: '📅' },
+  { id: 'documents', label: 'Documents', icon: '📄' },
+  { id: 'expenses',  label: 'Expenses',  icon: '💸' },
+  { id: 'profit',    label: 'Profit',    icon: '💰' },
 ]
 
 export default function Dashboard() {
@@ -111,17 +113,20 @@ export default function Dashboard() {
         <div className="p-4 border-t border-gray-100">
           <div className="text-xs text-gray-400 mb-1 truncate">{user?.email}</div>
           <button onClick={handleLogout} className="text-sm text-gray-500 hover:text-red-600 transition-colors">Sign out</button>
+          <div className="text-xs text-gray-300 mt-3 text-center">🏠 by C. Lucas · London 🇬🇧<br/>Powered by RentFlow</div>
         </div>
       </aside>
 
       {/* Main */}
       <main className="flex-1 ml-64 p-8 overflow-y-auto">
         {tab === 'overview'   && <Overview properties={properties} rooms={rooms} tenants={tenants} />}
-        {tab === 'properties' && <Properties properties={properties} rooms={rooms} landlordId={user!.id} onRefresh={refresh} />}
+        {tab === 'houses'     && <Properties properties={properties} rooms={rooms} landlordId={user!.id} onRefresh={refresh} />}
         {tab === 'tenants'    && <Tenants tenants={tenants} rooms={rooms} landlordId={user!.id} onRefresh={refresh} />}
         {tab === 'publish'    && <PublishRooms rooms={rooms} properties={properties} onRefresh={refresh} />}
         {tab === 'calendar'   && <Calendar tenants={tenants} />}
         {tab === 'documents'  && <Documents tenants={tenants} landlordId={user!.id} />}
+        {tab === 'expenses'   && <Expenses landlordId={user!.id} tenants={tenants} />}
+        {tab === 'profit'     && <Profit tenants={tenants} landlordId={user!.id} />}
       </main>
     </div>
   )
@@ -140,13 +145,13 @@ function Overview({ properties, rooms, tenants }: { properties: Property[], room
         <div className="bg-blue-50 border border-blue-200 rounded-xl p-8 text-center">
           <div className="text-4xl mb-3">🏠</div>
           <h2 className="font-semibold text-blue-900 mb-1">Welcome to RentFlow!</h2>
-          <p className="text-blue-700 text-sm mb-4">Start by adding your first property in the <strong>Properties</strong> tab.</p>
+          <p className="text-blue-700 text-sm mb-4">Start by adding your first house in the <strong>Houses</strong> tab.</p>
         </div>
       ) : (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
           {[
             { label: 'Monthly Income', value: `£${totalIncome}`, sub: `${tenants.filter(t=>t.payment_status==='paid').length} paid`, up: true },
-            { label: 'Properties',     value: properties.length.toString(), sub: 'managed', up: true },
+            { label: 'Houses',     value: properties.length.toString(), sub: 'managed', up: true },
             { label: 'Rooms Listed',   value: published.toString(), sub: 'live on marketplace', up: true },
             { label: 'Overdue',        value: overdue.toString(), sub: overdue > 0 ? 'action needed' : 'all good', up: overdue === 0 },
           ].map(s => (
@@ -162,7 +167,7 @@ function Overview({ properties, rooms, tenants }: { properties: Property[], room
       {/* Properties summary */}
       {properties.length > 0 && (
         <div className="bg-white rounded-xl border border-gray-200 p-6">
-          <h2 className="text-lg font-semibold text-gray-900 mb-4">Your Properties</h2>
+          <h2 className="text-lg font-semibold text-gray-900 mb-4">Your Houses</h2>
           <div className="space-y-3">
             {properties.map(p => {
               const propRooms = rooms.filter(r => r.property_id === p.id)
@@ -202,7 +207,7 @@ function Properties({ properties, rooms, landlordId, onRefresh }: {
 
   const saveProp = async () => {
     setSavingProp(true)
-    await createClient().from('properties').insert({
+    await createClient().from('houses').insert({
       landlord_id: landlordId,
       address: propForm.address,
       city: propForm.city,
@@ -237,7 +242,7 @@ function Properties({ properties, rooms, landlordId, onRefresh }: {
 
   const deleteProp = async (id: string) => {
     if (!confirm('Delete this property and all its rooms?')) return
-    await createClient().from('properties').delete().eq('id', id)
+    await createClient().from('houses').delete().eq('id', id)
     onRefresh()
   }
 
@@ -687,3 +692,140 @@ function Documents({ tenants, landlordId }: { tenants: Tenant[], landlordId: str
     </div>
   )
 }
+
+
+/* -- EXPENSES -- */
+type Expense = { id: string; description: string; amount: number; category: string; date: string }
+
+function Expenses({ landlordId, tenants }: { landlordId: string; tenants: Tenant[] }) {
+  const [expenses, setExpenses] = useState<Expense[]>([])
+  const [show, setShow] = useState(false)
+  const [saving, setSaving] = useState(false)
+  const [form, setForm] = useState({ description: '', amount: '', category: 'Repairs', date: new Date().toISOString().split('T')[0] })
+
+  const fetchExpenses = useCallback(async () => {
+    const { data } = await createClient().from('expenses').select('*').eq('landlord_id', landlordId).order('date', { ascending: false })
+    setExpenses(data ?? [])
+  }, [landlordId])
+
+  useEffect(() => { fetchExpenses() }, [fetchExpenses])
+
+  const save = async () => {
+    setSaving(true)
+    await createClient().from('expenses').insert({ landlord_id: landlordId, description: form.description, amount: parseFloat(form.amount), category: form.category, date: form.date })
+    setSaving(false); setShow(false)
+    setForm({ description: '', amount: '', category: 'Repairs', date: new Date().toISOString().split('T')[0] })
+    fetchExpenses()
+  }
+
+  const remove = async (id: string) => { await createClient().from('expenses').delete().eq('id', id); fetchExpenses() }
+
+  const total = expenses.reduce((s, e) => s + e.amount, 0)
+  const totalIncome = tenants.filter(t => t.payment_status === 'paid').reduce((s, t) => s + t.rent_amount, 0)
+  const CATEGORIES = ['Repairs', 'Utilities', 'Insurance', 'Mortgage', 'Agency Fees', 'Cleaning', 'Other']
+  const catColors: Record<string, string> = { 'Repairs': 'bg-orange-100 text-orange-700', 'Utilities': 'bg-blue-100 text-blue-700', 'Insurance': 'bg-purple-100 text-purple-700', 'Mortgage': 'bg-red-100 text-red-700', 'Agency Fees': 'bg-yellow-100 text-yellow-700', 'Cleaning': 'bg-green-100 text-green-700', 'Other': 'bg-gray-100 text-gray-700' }
+
+  return (
+    <div>
+      <div className="flex items-center justify-between mb-6">
+        <h1 className="text-2xl font-bold text-gray-900">Expenses</h1>
+        <button onClick={() => setShow(true)} className="bg-blue-600 text-white text-sm font-medium px-4 py-2 rounded-lg hover:bg-blue-700">+ Add Expense</button>
+      </div>
+      <div className="grid grid-cols-3 gap-4 mb-6">
+        {[{ label: 'Total Expenses', value: `�${total.toFixed(0)}`, color: 'text-red-500' }, { label: 'Total Income', value: `�${totalIncome}`, color: 'text-green-600' }, { label: 'Net Profit', value: `�${(totalIncome-total).toFixed(0)}`, color: totalIncome-total>=0?'text-green-600':'text-red-500' }].map(s => (
+          <div key={s.label} className="bg-white rounded-xl border border-gray-200 p-5 text-center">
+            <div className="text-sm text-gray-500 mb-1">{s.label}</div>
+            <div className={`text-2xl font-bold ${s.color}`}>{s.value}</div>
+          </div>
+        ))}
+      </div>
+      {expenses.length === 0 ? <div className="bg-white rounded-xl border border-gray-200 p-12 text-center text-gray-400"><div className="text-4xl mb-3">??</div><p>No expenses yet.</p></div>
+        : <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+            <table className="w-full text-sm">
+              <thead className="bg-gray-50 border-b border-gray-200"><tr>{['Date','Description','Category','Amount',''].map(h => <th key={h} className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase">{h}</th>)}</tr></thead>
+              <tbody className="divide-y divide-gray-100">
+                {expenses.map(e => (
+                  <tr key={e.id} className="hover:bg-gray-50">
+                    <td className="px-4 py-3 text-gray-400 text-xs">{e.date}</td>
+                    <td className="px-4 py-3 text-gray-900">{e.description}</td>
+                    <td className="px-4 py-3"><span className={`text-xs font-medium px-2 py-1 rounded-full ${catColors[e.category]??'bg-gray-100 text-gray-700'}`}>{e.category}</span></td>
+                    <td className="px-4 py-3 font-semibold text-red-500">-�{e.amount.toFixed(0)}</td>
+                    <td className="px-4 py-3"><button onClick={() => remove(e.id)} className="text-gray-300 hover:text-red-500 text-xs">?</button></td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+      }
+      {show && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl w-full max-w-md p-6">
+            <h2 className="text-lg font-bold text-gray-900 mb-4">Add Expense</h2>
+            <div className="space-y-3">
+              <div><label className="block text-xs font-medium text-gray-500 mb-1">Description *</label><input type="text" placeholder="Boiler repair..." value={form.description} onChange={e => setForm(p=>({...p,description:e.target.value}))} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" /></div>
+              <div className="grid grid-cols-2 gap-3">
+                <div><label className="block text-xs font-medium text-gray-500 mb-1">Amount (�) *</label><input type="number" placeholder="150" value={form.amount} onChange={e => setForm(p=>({...p,amount:e.target.value}))} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" /></div>
+                <div><label className="block text-xs font-medium text-gray-500 mb-1">Date</label><input type="date" value={form.date} onChange={e => setForm(p=>({...p,date:e.target.value}))} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" /></div>
+              </div>
+              <div><label className="block text-xs font-medium text-gray-500 mb-1">Category</label><select value={form.category} onChange={e => setForm(p=>({...p,category:e.target.value}))} className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">{CATEGORIES.map(c=><option key={c}>{c}</option>)}</select></div>
+            </div>
+            <div className="flex gap-3 mt-6">
+              <button onClick={() => setShow(false)} className="flex-1 border border-gray-200 text-gray-600 py-2.5 rounded-xl text-sm">Cancel</button>
+              <button onClick={save} disabled={saving||!form.description||!form.amount} className="flex-1 bg-blue-600 text-white py-2.5 rounded-xl text-sm font-semibold disabled:opacity-50">{saving?'Saving...':'Add Expense'}</button>
+            </div>
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/* -- PROFIT -- */
+function Profit({ tenants, landlordId }: { tenants: Tenant[]; landlordId: string }) {
+  const [expenses, setExpenses] = useState<Expense[]>([])
+  useEffect(() => { createClient().from('expenses').select('*').eq('landlord_id', landlordId).then(({ data }) => setExpenses(data ?? [])) }, [landlordId])
+  const totalIncome   = tenants.reduce((s, t) => s + t.rent_amount, 0)
+  const paidIncome    = tenants.filter(t => t.payment_status === 'paid').reduce((s, t) => s + t.rent_amount, 0)
+  const totalExpenses = expenses.reduce((s, e) => s + e.amount, 0)
+  const netProfit     = paidIncome - totalExpenses
+  const CATEGORIES    = ['Repairs','Utilities','Insurance','Mortgage','Agency Fees','Cleaning','Other']
+  const expByCategory = CATEGORIES.map(cat => ({ cat, total: expenses.filter(e=>e.category===cat).reduce((s,e)=>s+e.amount,0) })).filter(c=>c.total>0)
+  return (
+    <div>
+      <h1 className="text-2xl font-bold text-gray-900 mb-6">Profit & Loss</h1>
+      <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 mb-8">
+        {[{ label:'?? Total Rent', value:`�${totalIncome}`, sub:'per month', color:'text-gray-900' }, { label:'?? Expenses', value:`�${totalExpenses.toFixed(0)}`, sub:`${expenses.length} logged`, color:'text-red-500' }, { label:'?? Net Profit', value:`${netProfit>=0?'+':''}�${netProfit.toFixed(0)}`, sub:netProfit>=0?'?? Profitable':'?? In deficit', color:netProfit>=0?'text-green-600':'text-red-500' }].map(s => (
+          <div key={s.label} className={`bg-white rounded-xl border border-gray-200 p-6 text-center ${netProfit>=0&&s.label.includes('Profit')?'bg-green-50 border-green-200':''}`}>
+            <div className="text-sm text-gray-500 mb-2">{s.label}</div>
+            <div className={`text-4xl font-bold ${s.color}`}>{s.value}</div>
+            <div className="text-xs text-gray-400 mt-1">{s.sub}</div>
+          </div>
+        ))}
+      </div>
+      <div className="grid grid-cols-1 sm:grid-cols-2 gap-6">
+        <div className="bg-white rounded-xl border border-gray-200 p-5">
+          <h2 className="font-semibold text-gray-900 mb-4">Income Breakdown</h2>
+          {tenants.length===0?<p className="text-sm text-gray-400">No tenants yet.</p>:tenants.map(t=>(
+            <div key={t.id} className="flex items-center justify-between py-2 border-b border-gray-50 last:border-0">
+              <span className="text-sm text-gray-700">{t.full_name}</span>
+              <div className="flex items-center gap-2">
+                <span className={`text-xs px-2 py-0.5 rounded-full ${t.payment_status==='paid'?'bg-green-100 text-green-700':t.payment_status==='overdue'?'bg-red-100 text-red-700':'bg-yellow-100 text-yellow-700'}`}>{t.payment_status}</span>
+                <span className="font-semibold text-sm">�{t.rent_amount}</span>
+              </div>
+            </div>
+          ))}
+        </div>
+        <div className="bg-white rounded-xl border border-gray-200 p-5">
+          <h2 className="font-semibold text-gray-900 mb-4">Expenses by Category</h2>
+          {expByCategory.length===0?<p className="text-sm text-gray-400">No expenses logged yet.</p>:expByCategory.map(c=>(
+            <div key={c.cat} className="flex items-center justify-between py-2 border-b border-gray-50 last:border-0">
+              <span className="text-sm text-gray-700">{c.cat}</span>
+              <span className="font-semibold text-sm text-red-500">-�{c.total.toFixed(0)}</span>
+            </div>
+          ))}
+        </div>
+      </div>
+    </div>
+  )
+}
+
