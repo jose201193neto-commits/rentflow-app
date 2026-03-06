@@ -3,40 +3,69 @@ import { useState, useEffect, useCallback } from 'react'
 import { useRouter } from 'next/navigation'
 import { createClient } from '@/lib/supabase'
 import type { User } from '@supabase/supabase-js'
-import type { Room, Tenant } from '@/lib/types'
+import type { Tenant } from '@/lib/types'
 
-type Tab = 'overview' | 'tenants' | 'rooms' | 'publish' | 'calendar' | 'documents'
+type Tab = 'overview' | 'properties' | 'tenants' | 'publish' | 'calendar' | 'documents'
+
+type Property = {
+  id: string
+  landlord_id: string
+  address: string
+  city: string
+  postcode: string | null
+  total_rooms: number
+  property_type: string
+  description: string | null
+  created_at: string
+}
+
+type Room = {
+  id: string
+  landlord_id: string
+  property_id: string | null
+  title: string
+  price: number
+  room_type: string
+  area: string | null
+  bills_included: boolean
+  published: boolean
+  photo_url: string | null
+  enquiries: number
+  views: number
+}
 
 const TABS: { id: Tab; label: string; icon: string }[] = [
-  { id: 'overview', label: 'Overview', icon: '📊' },
-  { id: 'tenants', label: 'Tenants', icon: '👥' },
-  { id: 'rooms', label: 'Rooms', icon: '🏠' },
-  { id: 'publish', label: 'Publish Rooms', icon: '📢' },
-  { id: 'calendar', label: 'Calendar', icon: '📅' },
-  { id: 'documents', label: 'Documents', icon: '📄' },
+  { id: 'overview',    label: 'Overview',    icon: '📊' },
+  { id: 'properties',  label: 'Properties',  icon: '🏠' },
+  { id: 'tenants',     label: 'Tenants',     icon: '👥' },
+  { id: 'publish',     label: 'Publish',     icon: '📢' },
+  { id: 'calendar',    label: 'Calendar',    icon: '📅' },
+  { id: 'documents',   label: 'Documents',   icon: '📄' },
 ]
 
 export default function Dashboard() {
   const router = useRouter()
-  const [user, setUser] = useState<User | null>(null)
-  const [tab, setTab] = useState<Tab>('overview')
-  const [rooms, setRooms] = useState<Room[]>([])
-  const [tenants, setTenants] = useState<Tenant[]>([])
-  const [loading, setLoading] = useState(true)
+  const [user, setUser]             = useState<User | null>(null)
+  const [tab, setTab]               = useState<Tab>('overview')
+  const [properties, setProperties] = useState<Property[]>([])
+  const [rooms, setRooms]           = useState<Room[]>([])
+  const [tenants, setTenants]       = useState<Tenant[]>([])
+  const [loading, setLoading]       = useState(true)
 
   const fetchData = useCallback(async (uid: string) => {
     const supabase = createClient()
-    const [{ data: r }, { data: t }] = await Promise.all([
+    const [{ data: p }, { data: r }, { data: t }] = await Promise.all([
+      supabase.from('properties').select('*').eq('landlord_id', uid).order('created_at', { ascending: false }),
       supabase.from('rooms').select('*').eq('landlord_id', uid).order('created_at', { ascending: false }),
       supabase.from('tenants').select('*').eq('landlord_id', uid).order('created_at', { ascending: false }),
     ])
+    setProperties(p ?? [])
     setRooms(r ?? [])
     setTenants(t ?? [])
   }, [])
 
   useEffect(() => {
-    const supabase = createClient()
-    supabase.auth.getUser().then(({ data }) => {
+    createClient().auth.getUser().then(({ data }) => {
       if (!data.user) { router.push('/login'); return }
       setUser(data.user)
       fetchData(data.user.id).finally(() => setLoading(false))
@@ -62,7 +91,7 @@ export default function Dashboard() {
   return (
     <div className="min-h-screen bg-gray-50 flex">
       {/* Sidebar */}
-      <aside className="w-64 bg-white border-r border-gray-200 flex flex-col fixed h-full">
+      <aside className="w-64 bg-white border-r border-gray-200 flex flex-col fixed h-full z-10">
         <div className="p-6 border-b border-gray-100">
           <div className="flex items-center gap-2">
             <div className="w-8 h-8 bg-blue-600 rounded-lg flex items-center justify-center">
@@ -87,42 +116,40 @@ export default function Dashboard() {
 
       {/* Main */}
       <main className="flex-1 ml-64 p-8 overflow-y-auto">
-        {tab === 'overview'  && <Overview rooms={rooms} tenants={tenants} />}
-        {tab === 'tenants'   && <Tenants tenants={tenants} rooms={rooms} landlordId={user!.id} onRefresh={refresh} />}
-        {tab === 'rooms'     && <Rooms rooms={rooms} landlordId={user!.id} onRefresh={refresh} />}
-        {tab === 'publish'   && <PublishRooms rooms={rooms} landlordId={user!.id} onRefresh={refresh} />}
-        {tab === 'calendar'  && <Calendar tenants={tenants} />}
-        {tab === 'documents' && <Documents tenants={tenants} landlordId={user!.id} />}
+        {tab === 'overview'   && <Overview properties={properties} rooms={rooms} tenants={tenants} />}
+        {tab === 'properties' && <Properties properties={properties} rooms={rooms} landlordId={user!.id} onRefresh={refresh} />}
+        {tab === 'tenants'    && <Tenants tenants={tenants} rooms={rooms} landlordId={user!.id} onRefresh={refresh} />}
+        {tab === 'publish'    && <PublishRooms rooms={rooms} properties={properties} onRefresh={refresh} />}
+        {tab === 'calendar'   && <Calendar tenants={tenants} />}
+        {tab === 'documents'  && <Documents tenants={tenants} landlordId={user!.id} />}
       </main>
     </div>
   )
 }
 
 /* ── OVERVIEW ── */
-function Overview({ rooms, tenants }: { rooms: Room[], tenants: Tenant[] }) {
+function Overview({ properties, rooms, tenants }: { properties: Property[], rooms: Room[], tenants: Tenant[] }) {
   const totalIncome = tenants.filter(t => t.payment_status === 'paid').reduce((s, t) => s + t.rent_amount, 0)
-  const available = rooms.filter(r => !tenants.find(t => t.room_id === r.id)).length
+  const published = rooms.filter(r => r.published).length
   const overdue = tenants.filter(t => t.payment_status === 'overdue').length
-
-  const stats = [
-    { label: 'Monthly Income', value: `£${totalIncome}`, sub: `${tenants.filter(t=>t.payment_status==='paid').length} paid`, up: true },
-    { label: 'Active Tenants', value: tenants.length.toString(), sub: 'total', up: true },
-    { label: 'Available Rooms', value: available.toString(), sub: 'to let', up: true },
-    { label: 'Overdue', value: overdue.toString(), sub: overdue > 0 ? 'action needed' : 'all good', up: overdue === 0 },
-  ]
 
   return (
     <div>
       <h1 className="text-2xl font-bold text-gray-900 mb-6">Overview</h1>
-      {tenants.length === 0 && rooms.length === 0 ? (
-        <div className="bg-blue-50 border border-blue-200 rounded-xl p-6 mb-8 text-center">
-          <div className="text-3xl mb-3">🏠</div>
+      {properties.length === 0 ? (
+        <div className="bg-blue-50 border border-blue-200 rounded-xl p-8 text-center">
+          <div className="text-4xl mb-3">🏠</div>
           <h2 className="font-semibold text-blue-900 mb-1">Welcome to RentFlow!</h2>
-          <p className="text-blue-700 text-sm">Start by adding your first room in the <strong>Rooms</strong> tab.</p>
+          <p className="text-blue-700 text-sm mb-4">Start by adding your first property in the <strong>Properties</strong> tab.</p>
         </div>
       ) : (
         <div className="grid grid-cols-2 lg:grid-cols-4 gap-4 mb-8">
-          {stats.map(s => (
+          {[
+            { label: 'Monthly Income', value: `£${totalIncome}`, sub: `${tenants.filter(t=>t.payment_status==='paid').length} paid`, up: true },
+            { label: 'Properties',     value: properties.length.toString(), sub: 'managed', up: true },
+            { label: 'Rooms Listed',   value: published.toString(), sub: 'live on marketplace', up: true },
+            { label: 'Overdue',        value: overdue.toString(), sub: overdue > 0 ? 'action needed' : 'all good', up: overdue === 0 },
+          ].map(s => (
             <div key={s.label} className="bg-white rounded-xl border border-gray-200 p-5">
               <div className="text-sm text-gray-500 mb-1">{s.label}</div>
               <div className="text-3xl font-bold text-gray-900 mb-1">{s.value}</div>
@@ -131,28 +158,277 @@ function Overview({ rooms, tenants }: { rooms: Room[], tenants: Tenant[] }) {
           ))}
         </div>
       )}
-      <div className="bg-white rounded-xl border border-gray-200 p-6">
-        <h2 className="text-lg font-semibold text-gray-900 mb-4">Tenants</h2>
-        {tenants.length === 0
-          ? <p className="text-sm text-gray-400">No tenants yet. Add rooms first, then add tenants.</p>
-          : tenants.map(t => (
-              <div key={t.id} className="flex items-center justify-between py-3 border-b border-gray-50 last:border-0">
-                <div>
-                  <div className="font-medium text-gray-900 text-sm">{t.full_name}</div>
-                  <div className="text-xs text-gray-400">Due day {t.rent_due_day}</div>
+
+      {/* Properties summary */}
+      {properties.length > 0 && (
+        <div className="bg-white rounded-xl border border-gray-200 p-6">
+          <h2 className="text-lg font-semibold text-gray-900 mb-4">Your Properties</h2>
+          <div className="space-y-3">
+            {properties.map(p => {
+              const propRooms = rooms.filter(r => r.property_id === p.id)
+              const occupied = propRooms.filter(r => tenants.find(t => t.room_id === r.id)).length
+              return (
+                <div key={p.id} className="flex items-center justify-between py-3 border-b border-gray-50 last:border-0">
+                  <div>
+                    <div className="font-medium text-gray-900 text-sm">{p.address}</div>
+                    <div className="text-xs text-gray-400">{p.property_type} · {p.city}</div>
+                  </div>
+                  <div className="text-right">
+                    <div className="text-sm font-semibold text-gray-900">{propRooms.length} rooms</div>
+                    <div className="text-xs text-gray-400">{occupied} occupied</div>
+                  </div>
                 </div>
-                <div className="flex items-center gap-3">
-                  <span className="font-semibold text-sm">£{t.rent_amount}</span>
-                  <span className={`text-xs px-2 py-1 rounded-full font-medium ${
-                    t.payment_status === 'paid' ? 'bg-green-100 text-green-700'
-                    : t.payment_status === 'overdue' ? 'bg-red-100 text-red-700'
-                    : 'bg-yellow-100 text-yellow-700'}`}>
-                    {t.payment_status}
-                  </span>
+              )
+            })}
+          </div>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/* ── PROPERTIES → ROOMS ── */
+function Properties({ properties, rooms, landlordId, onRefresh }: {
+  properties: Property[], rooms: Room[], landlordId: string, onRefresh: () => void
+}) {
+  const [showProp, setShowProp]     = useState(false)
+  const [showRoom, setShowRoom]     = useState<string | null>(null) // property_id
+  const [savingProp, setSavingProp] = useState(false)
+  const [savingRoom, setSavingRoom] = useState(false)
+  const [expanded, setExpanded]     = useState<string | null>(null)
+
+  const [propForm, setPropForm] = useState({ address: '', city: 'London', postcode: '', property_type: 'House', total_rooms: '1' })
+  const [roomForm, setRoomForm] = useState({ title: '', price: '', room_type: 'Double', bills_included: false, photo_url: '' })
+
+  const saveProp = async () => {
+    setSavingProp(true)
+    await createClient().from('properties').insert({
+      landlord_id: landlordId,
+      address: propForm.address,
+      city: propForm.city,
+      postcode: propForm.postcode || null,
+      property_type: propForm.property_type,
+      total_rooms: parseInt(propForm.total_rooms),
+    })
+    setSavingProp(false)
+    setShowProp(false)
+    setPropForm({ address: '', city: 'London', postcode: '', property_type: 'House', total_rooms: '1' })
+    onRefresh()
+  }
+
+  const saveRoom = async (propertyId: string) => {
+    setSavingRoom(true)
+    const prop = properties.find(p => p.id === propertyId)
+    await createClient().from('rooms').insert({
+      landlord_id: landlordId,
+      property_id: propertyId,
+      title: roomForm.title || `Room — ${prop?.address}`,
+      price: parseInt(roomForm.price),
+      room_type: roomForm.room_type,
+      area: prop?.city ?? 'London',
+      bills_included: roomForm.bills_included,
+      photo_url: roomForm.photo_url || null,
+    })
+    setSavingRoom(false)
+    setShowRoom(null)
+    setRoomForm({ title: '', price: '', room_type: 'Double', bills_included: false, photo_url: '' })
+    onRefresh()
+  }
+
+  const deleteProp = async (id: string) => {
+    if (!confirm('Delete this property and all its rooms?')) return
+    await createClient().from('properties').delete().eq('id', id)
+    onRefresh()
+  }
+
+  const deleteRoom = async (id: string) => {
+    if (!confirm('Delete this room?')) return
+    await createClient().from('rooms').delete().eq('id', id)
+    onRefresh()
+  }
+
+  return (
+    <div>
+      <div className="flex items-center justify-between mb-6">
+        <h1 className="text-2xl font-bold text-gray-900">Properties</h1>
+        <button onClick={() => setShowProp(true)} className="bg-blue-600 text-white text-sm font-medium px-4 py-2 rounded-lg hover:bg-blue-700">
+          + Add Property
+        </button>
+      </div>
+
+      {properties.length === 0
+        ? <div className="bg-white rounded-xl border border-gray-200 p-12 text-center text-gray-400">
+            <div className="text-4xl mb-3">🏠</div>
+            <p className="font-medium">No properties yet</p>
+            <p className="text-sm mt-1">Add your first property to get started</p>
+          </div>
+        : <div className="space-y-4">
+            {properties.map(prop => {
+              const propRooms = rooms.filter(r => r.property_id === prop.id)
+              const isExpanded = expanded === prop.id
+              return (
+                <div key={prop.id} className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+                  {/* Property header */}
+                  <div className="flex items-center justify-between p-5 cursor-pointer hover:bg-gray-50"
+                    onClick={() => setExpanded(isExpanded ? null : prop.id)}>
+                    <div className="flex items-center gap-3">
+                      <div className="w-10 h-10 bg-blue-50 rounded-xl flex items-center justify-center text-xl">🏠</div>
+                      <div>
+                        <div className="font-semibold text-gray-900">{prop.address}</div>
+                        <div className="text-xs text-gray-400">{prop.property_type} · {prop.city}{prop.postcode ? ` · ${prop.postcode}` : ''}</div>
+                      </div>
+                    </div>
+                    <div className="flex items-center gap-3">
+                      <span className="text-sm text-gray-500">{propRooms.length} room{propRooms.length !== 1 ? 's' : ''}</span>
+                      <button onClick={e => { e.stopPropagation(); deleteProp(prop.id) }} className="text-gray-300 hover:text-red-500 text-xs p-1">✕</button>
+                      <span className="text-gray-400 text-xs">{isExpanded ? '▲' : '▼'}</span>
+                    </div>
+                  </div>
+
+                  {/* Rooms list */}
+                  {isExpanded && (
+                    <div className="border-t border-gray-100 p-4">
+                      <div className="flex items-center justify-between mb-3">
+                        <span className="text-sm font-medium text-gray-600">Rooms</span>
+                        <button onClick={() => setShowRoom(prop.id)}
+                          className="text-xs bg-blue-600 text-white px-3 py-1.5 rounded-lg hover:bg-blue-700">
+                          + Add Room
+                        </button>
+                      </div>
+                      {propRooms.length === 0
+                        ? <p className="text-xs text-gray-400 py-2">No rooms yet — add your first room!</p>
+                        : <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                            {propRooms.map(room => (
+                              <div key={room.id} className="flex items-center justify-between p-3 bg-gray-50 rounded-xl">
+                                <div className="flex items-center gap-3">
+                                  {room.photo_url
+                                    ? <img src={room.photo_url} alt={room.title} className="w-12 h-12 object-cover rounded-lg" />
+                                    : <div className="w-12 h-12 bg-gray-200 rounded-lg flex items-center justify-center text-gray-400">🛏</div>
+                                  }
+                                  <div>
+                                    <div className="text-sm font-medium text-gray-900">{room.title}</div>
+                                    <div className="text-xs text-gray-400">£{room.price}/mo · {room.room_type}</div>
+                                    <div className="flex gap-1 mt-1">
+                                      {room.bills_included && <span className="text-xs bg-green-100 text-green-700 px-1.5 py-0.5 rounded-full">Bills</span>}
+                                      {room.published && <span className="text-xs bg-blue-100 text-blue-700 px-1.5 py-0.5 rounded-full">Live</span>}
+                                    </div>
+                                  </div>
+                                </div>
+                                <button onClick={() => deleteRoom(room.id)} className="text-gray-300 hover:text-red-500 text-xs p-1">✕</button>
+                              </div>
+                            ))}
+                          </div>
+                      }
+                    </div>
+                  )}
+                </div>
+              )
+            })}
+          </div>
+      }
+
+      {/* Modal — Add Property */}
+      {showProp && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl w-full max-w-md p-6">
+            <h2 className="text-lg font-bold text-gray-900 mb-4">Add Property</h2>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-gray-500 mb-1">Address *</label>
+                <input type="text" placeholder="123 High Street, Hackney" value={propForm.address}
+                  onChange={e => setPropForm(p => ({ ...p, address: e.target.value }))}
+                  className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-gray-500 mb-1">City</label>
+                  <input type="text" placeholder="London" value={propForm.city}
+                    onChange={e => setPropForm(p => ({ ...p, city: e.target.value }))}
+                    className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-500 mb-1">Postcode</label>
+                  <input type="text" placeholder="E8 1AB" value={propForm.postcode}
+                    onChange={e => setPropForm(p => ({ ...p, postcode: e.target.value }))}
+                    className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
                 </div>
               </div>
-          ))}
-      </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-gray-500 mb-1">Type</label>
+                  <select value={propForm.property_type} onChange={e => setPropForm(p => ({ ...p, property_type: e.target.value }))}
+                    className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    {['House','Flat','HMO','Studio'].map(t => <option key={t}>{t}</option>)}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-500 mb-1">Total Rooms</label>
+                  <input type="number" min="1" placeholder="3" value={propForm.total_rooms}
+                    onChange={e => setPropForm(p => ({ ...p, total_rooms: e.target.value }))}
+                    className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                </div>
+              </div>
+            </div>
+            <div className="flex gap-3 mt-6">
+              <button onClick={() => setShowProp(false)} className="flex-1 border border-gray-200 text-gray-600 py-2.5 rounded-xl text-sm font-medium hover:bg-gray-50">Cancel</button>
+              <button onClick={saveProp} disabled={savingProp || !propForm.address}
+                className="flex-1 bg-blue-600 text-white py-2.5 rounded-xl text-sm font-semibold hover:bg-blue-700 disabled:opacity-50">
+                {savingProp ? 'Saving...' : 'Add Property'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal — Add Room */}
+      {showRoom && (
+        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
+          <div className="bg-white rounded-2xl w-full max-w-md p-6">
+            <h2 className="text-lg font-bold text-gray-900 mb-1">Add Room</h2>
+            <p className="text-xs text-gray-400 mb-4">{properties.find(p => p.id === showRoom)?.address}</p>
+            <div className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-gray-500 mb-1">Room Name</label>
+                <input type="text" placeholder="Double Room, Room 1, Master..." value={roomForm.title}
+                  onChange={e => setRoomForm(p => ({ ...p, title: e.target.value }))}
+                  className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-gray-500 mb-1">Price (£) *</label>
+                  <input type="number" placeholder="850" value={roomForm.price}
+                    onChange={e => setRoomForm(p => ({ ...p, price: e.target.value }))}
+                    className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-gray-500 mb-1">Type</label>
+                  <select value={roomForm.room_type} onChange={e => setRoomForm(p => ({ ...p, room_type: e.target.value }))}
+                    className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
+                    {['Single','Double','En-suite','Studio'].map(t => <option key={t}>{t}</option>)}
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-gray-500 mb-1">Photo URL (opcional)</label>
+                <input type="url" placeholder="https://..." value={roomForm.photo_url}
+                  onChange={e => setRoomForm(p => ({ ...p, photo_url: e.target.value }))}
+                  className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
+              </div>
+              <label className="flex items-center gap-2 cursor-pointer">
+                <input type="checkbox" checked={roomForm.bills_included} onChange={e => setRoomForm(p => ({ ...p, bills_included: e.target.checked }))} className="rounded" />
+                <span className="text-sm text-gray-700">Bills included</span>
+              </label>
+            </div>
+            <div className="flex gap-3 mt-6">
+              <button onClick={() => setShowRoom(null)} className="flex-1 border border-gray-200 text-gray-600 py-2.5 rounded-xl text-sm font-medium hover:bg-gray-50">Cancel</button>
+              <button onClick={() => saveRoom(showRoom)} disabled={savingRoom || !roomForm.price}
+                className="flex-1 bg-blue-600 text-white py-2.5 rounded-xl text-sm font-semibold hover:bg-blue-700 disabled:opacity-50">
+                {savingRoom ? 'Saving...' : 'Add Room'}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   )
 }
@@ -165,8 +441,7 @@ function Tenants({ tenants, rooms, landlordId, onRefresh }: { tenants: Tenant[],
 
   const save = async () => {
     setSaving(true)
-    const supabase = createClient()
-    await supabase.from('tenants').insert({
+    await createClient().from('tenants').insert({
       landlord_id: landlordId,
       full_name: form.full_name,
       phone: form.phone,
@@ -198,13 +473,15 @@ function Tenants({ tenants, rooms, landlordId, onRefresh }: { tenants: Tenant[],
         <h1 className="text-2xl font-bold text-gray-900">Tenants</h1>
         <button onClick={() => setShow(true)} className="bg-blue-600 text-white text-sm font-medium px-4 py-2 rounded-lg hover:bg-blue-700">+ Add Tenant</button>
       </div>
-
       {tenants.length === 0
-        ? <div className="bg-white rounded-xl border border-gray-200 p-10 text-center text-gray-400">No tenants yet.</div>
+        ? <div className="bg-white rounded-xl border border-gray-200 p-12 text-center text-gray-400">
+            <div className="text-4xl mb-3">👥</div>
+            <p className="font-medium">No tenants yet</p>
+          </div>
         : <div className="bg-white rounded-xl border border-gray-200 overflow-hidden">
             <table className="w-full text-sm">
               <thead className="bg-gray-50 border-b border-gray-200">
-                <tr>{['Name','Room','Rent','Status','Phone','Actions'].map(h => (
+                <tr>{['Name','Room','Rent','Status','Actions'].map(h => (
                   <th key={h} className="px-4 py-3 text-left text-xs font-semibold text-gray-500 uppercase">{h}</th>
                 ))}</tr>
               </thead>
@@ -214,7 +491,7 @@ function Tenants({ tenants, rooms, landlordId, onRefresh }: { tenants: Tenant[],
                   return (
                     <tr key={t.id} className="hover:bg-gray-50">
                       <td className="px-4 py-4 font-medium text-gray-900">{t.full_name}</td>
-                      <td className="px-4 py-4 text-gray-500">{room?.title ?? '—'}</td>
+                      <td className="px-4 py-4 text-gray-500 text-xs">{room?.title ?? '—'}</td>
                       <td className="px-4 py-4 font-semibold">£{t.rent_amount}</td>
                       <td className="px-4 py-4">
                         <select value={t.payment_status} onChange={e => updateStatus(t.id, e.target.value)}
@@ -227,7 +504,6 @@ function Tenants({ tenants, rooms, landlordId, onRefresh }: { tenants: Tenant[],
                           <option value="overdue">overdue</option>
                         </select>
                       </td>
-                      <td className="px-4 py-4 text-gray-500">{t.phone ?? '—'}</td>
                       <td className="px-4 py-4 flex gap-2">
                         {t.phone && (
                           <a href={`https://wa.me/${t.phone.replace(/\D/g,'')}?text=Hi ${t.full_name.split(' ')[0]}, reminder that your rent of £${t.rent_amount} is due.`}
@@ -243,8 +519,6 @@ function Tenants({ tenants, rooms, landlordId, onRefresh }: { tenants: Tenant[],
             </table>
           </div>
       }
-
-      {/* Modal add tenant */}
       {show && (
         <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
           <div className="bg-white rounded-2xl w-full max-w-md p-6">
@@ -274,9 +548,9 @@ function Tenants({ tenants, rooms, landlordId, onRefresh }: { tenants: Tenant[],
               </div>
             </div>
             <div className="flex gap-3 mt-6">
-              <button onClick={() => setShow(false)} className="flex-1 border border-gray-200 text-gray-600 py-2.5 rounded-xl text-sm font-medium hover:bg-gray-50">Cancel</button>
+              <button onClick={() => setShow(false)} className="flex-1 border border-gray-200 text-gray-600 py-2.5 rounded-xl text-sm">Cancel</button>
               <button onClick={save} disabled={saving || !form.full_name || !form.rent_amount}
-                className="flex-1 bg-blue-600 text-white py-2.5 rounded-xl text-sm font-semibold hover:bg-blue-700 disabled:opacity-50">
+                className="flex-1 bg-blue-600 text-white py-2.5 rounded-xl text-sm font-semibold disabled:opacity-50">
                 {saving ? 'Saving...' : 'Add Tenant'}
               </button>
             </div>
@@ -287,166 +561,52 @@ function Tenants({ tenants, rooms, landlordId, onRefresh }: { tenants: Tenant[],
   )
 }
 
-/* ── ROOMS ── */
-function Rooms({ rooms, landlordId, onRefresh }: { rooms: Room[], landlordId: string, onRefresh: () => void }) {
-  const [show, setShow] = useState(false)
-  const [saving, setSaving] = useState(false)
-  const [form, setForm] = useState({ title: '', price: '', room_type: 'Double', area: '', bills_included: false, photo_url: '' })
-
-  const save = async () => {
-    setSaving(true)
-    await createClient().from('rooms').insert({
-      landlord_id: landlordId,
-      title: form.title,
-      price: parseInt(form.price),
-      room_type: form.room_type,
-      area: form.area,
-      bills_included: form.bills_included,
-      photo_url: form.photo_url || null,
-    })
-    setSaving(false)
-    setShow(false)
-    onRefresh()
-  }
-
-  const remove = async (id: string) => {
-    if (!confirm('Delete this room?')) return
-    await createClient().from('rooms').delete().eq('id', id)
-    onRefresh()
-  }
-
-  return (
-    <div>
-      <div className="flex items-center justify-between mb-6">
-        <h1 className="text-2xl font-bold text-gray-900">Rooms</h1>
-        <button onClick={() => setShow(true)} className="bg-blue-600 text-white text-sm font-medium px-4 py-2 rounded-lg hover:bg-blue-700">+ Add Room</button>
-      </div>
-
-      {rooms.length === 0
-        ? <div className="bg-white rounded-xl border border-gray-200 p-10 text-center text-gray-400">No rooms yet. Add your first room!</div>
-        : <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-            {rooms.map(r => (
-              <div key={r.id} className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-                {r.photo_url
-                  ? <img src={r.photo_url} alt={r.title} className="w-full h-36 object-cover" />
-                  : <div className="w-full h-36 bg-gray-100 flex items-center justify-center text-gray-300 text-3xl">🏠</div>
-                }
-                <div className="p-4">
-                  <div className="flex items-start justify-between mb-1">
-                    <span className="font-semibold text-gray-900 text-sm">{r.title}</span>
-                    <button onClick={() => remove(r.id)} className="text-gray-300 hover:text-red-500 text-xs ml-2">✕</button>
-                  </div>
-                  <div className="text-2xl font-bold text-gray-900">£{r.price}<span className="text-sm font-normal text-gray-400">/mo</span></div>
-                  <div className="flex items-center gap-2 mt-2 flex-wrap">
-                    <span className="text-xs text-gray-500">{r.room_type}</span>
-                    {r.area && <span className="text-xs text-gray-400">· {r.area}</span>}
-                    {r.bills_included && <span className="text-xs bg-green-100 text-green-700 px-2 py-0.5 rounded-full">Bills incl.</span>}
-                    {r.published && <span className="text-xs bg-blue-100 text-blue-700 px-2 py-0.5 rounded-full">Live</span>}
-                  </div>
-                </div>
-              </div>
-            ))}
-          </div>
-      }
-
-      {/* Modal */}
-      {show && (
-        <div className="fixed inset-0 bg-black/40 flex items-center justify-center z-50 p-4">
-          <div className="bg-white rounded-2xl w-full max-w-md p-6">
-            <h2 className="text-lg font-bold text-gray-900 mb-4">Add Room</h2>
-            <div className="space-y-3">
-              <div>
-                <label className="block text-xs font-medium text-gray-500 mb-1">Title *</label>
-                <input type="text" placeholder="Double Room — Hackney" value={form.title}
-                  onChange={e => setForm(p => ({ ...p, title: e.target.value }))}
-                  className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
-              </div>
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-xs font-medium text-gray-500 mb-1">Price (£) *</label>
-                  <input type="number" placeholder="850" value={form.price}
-                    onChange={e => setForm(p => ({ ...p, price: e.target.value }))}
-                    className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
-                </div>
-                <div>
-                  <label className="block text-xs font-medium text-gray-500 mb-1">Type</label>
-                  <select value={form.room_type} onChange={e => setForm(p => ({ ...p, room_type: e.target.value }))}
-                    className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500">
-                    {['Single','Double','En-suite','Studio'].map(t => <option key={t}>{t}</option>)}
-                  </select>
-                </div>
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-gray-500 mb-1">Area</label>
-                <input type="text" placeholder="East London" value={form.area}
-                  onChange={e => setForm(p => ({ ...p, area: e.target.value }))}
-                  className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
-              </div>
-              <div>
-                <label className="block text-xs font-medium text-gray-500 mb-1">Photo URL (opcional)</label>
-                <input type="url" placeholder="https://..." value={form.photo_url}
-                  onChange={e => setForm(p => ({ ...p, photo_url: e.target.value }))}
-                  className="w-full border border-gray-200 rounded-lg px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500" />
-              </div>
-              <label className="flex items-center gap-2 cursor-pointer">
-                <input type="checkbox" checked={form.bills_included} onChange={e => setForm(p => ({ ...p, bills_included: e.target.checked }))} className="rounded" />
-                <span className="text-sm text-gray-700">Bills included</span>
-              </label>
-            </div>
-            <div className="flex gap-3 mt-6">
-              <button onClick={() => setShow(false)} className="flex-1 border border-gray-200 text-gray-600 py-2.5 rounded-xl text-sm font-medium hover:bg-gray-50">Cancel</button>
-              <button onClick={save} disabled={saving || !form.title || !form.price}
-                className="flex-1 bg-blue-600 text-white py-2.5 rounded-xl text-sm font-semibold hover:bg-blue-700 disabled:opacity-50">
-                {saving ? 'Saving...' : 'Add Room'}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-    </div>
-  )
-}
-
 /* ── PUBLISH ROOMS ── */
-function PublishRooms({ rooms, onRefresh }: { rooms: Room[], landlordId: string, onRefresh: () => void }) {
+function PublishRooms({ rooms, properties, onRefresh }: { rooms: Room[], properties: Property[], onRefresh: () => void }) {
   const toggle = async (id: string, current: boolean) => {
     await createClient().from('rooms').update({ published: !current }).eq('id', id)
     onRefresh()
   }
-
   return (
     <div>
       <h1 className="text-2xl font-bold text-gray-900 mb-2">Publish Rooms</h1>
       <p className="text-gray-500 text-sm mb-6">Toggle ON to show your room on the public marketplace.</p>
       {rooms.length === 0
-        ? <div className="bg-white rounded-xl border border-gray-200 p-10 text-center text-gray-400">Add rooms first.</div>
-        : <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-            {rooms.map(r => (
-              <div key={r.id} className="bg-white rounded-xl border border-gray-200 overflow-hidden">
-                {r.photo_url
-                  ? <img src={r.photo_url} alt={r.title} className="w-full h-40 object-cover" />
-                  : <div className="w-full h-40 bg-gray-100 flex items-center justify-center text-gray-300 text-4xl">🏠</div>
-                }
-                <div className="p-5">
-                  <div className="flex items-center justify-between mb-2">
-                    <span className="font-semibold text-gray-900">{r.title}</span>
-                    <button onClick={() => toggle(r.id, r.published)}
-                      className={`relative w-12 h-6 rounded-full transition-colors ${r.published ? 'bg-blue-600' : 'bg-gray-300'}`}>
-                      <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-transform ${r.published ? 'translate-x-7' : 'translate-x-1'}`} />
-                    </button>
-                  </div>
-                  <div className="text-sm text-gray-500">£{r.price}/mo · {r.room_type}</div>
-                  {r.published
-                    ? <div className="flex gap-4 mt-3 text-xs text-gray-500">
-                        <span>👁 {r.views} views</span>
-                        <span>💬 {r.enquiries} enquiries</span>
-                        <span className="text-green-600 font-medium">🟢 Live</span>
+        ? <div className="bg-white rounded-xl border border-gray-200 p-12 text-center text-gray-400">Add properties and rooms first.</div>
+        : <div className="space-y-6">
+            {properties.map(prop => {
+              const propRooms = rooms.filter(r => r.property_id === prop.id)
+              if (propRooms.length === 0) return null
+              return (
+                <div key={prop.id}>
+                  <h2 className="text-sm font-semibold text-gray-500 uppercase tracking-wider mb-3">🏠 {prop.address}</h2>
+                  <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                    {propRooms.map(r => (
+                      <div key={r.id} className="bg-white rounded-xl border border-gray-200 overflow-hidden">
+                        {r.photo_url
+                          ? <img src={r.photo_url} alt={r.title} className="w-full h-36 object-cover" />
+                          : <div className="w-full h-36 bg-gray-100 flex items-center justify-center text-gray-300 text-4xl">🛏</div>
+                        }
+                        <div className="p-4">
+                          <div className="flex items-center justify-between mb-1">
+                            <span className="font-semibold text-gray-900 text-sm">{r.title}</span>
+                            <button onClick={() => toggle(r.id, r.published)}
+                              className={`relative w-12 h-6 rounded-full transition-colors ${r.published ? 'bg-blue-600' : 'bg-gray-300'}`}>
+                              <span className={`absolute top-1 w-4 h-4 bg-white rounded-full shadow transition-transform ${r.published ? 'translate-x-7' : 'translate-x-1'}`} />
+                            </button>
+                          </div>
+                          <div className="text-xs text-gray-400">£{r.price}/mo · {r.room_type}</div>
+                          {r.published
+                            ? <div className="text-xs text-green-600 font-medium mt-2">🟢 Live on marketplace</div>
+                            : <div className="text-xs text-gray-400 mt-2">Toggle ON to go live</div>
+                          }
+                        </div>
                       </div>
-                    : <div className="mt-3 text-xs text-gray-400">Not published — toggle ON to go live</div>
-                  }
+                    ))}
+                  </div>
                 </div>
-              </div>
-            ))}
+              )
+            })}
           </div>
       }
     </div>
@@ -455,8 +615,7 @@ function PublishRooms({ rooms, onRefresh }: { rooms: Room[], landlordId: string,
 
 /* ── CALENDAR ── */
 function Calendar({ tenants }: { tenants: Tenant[] }) {
-  const today = new Date()
-  const month = today.toLocaleString('en-GB', { month: 'long', year: 'numeric' })
+  const month = new Date().toLocaleString('en-GB', { month: 'long', year: 'numeric' })
   const events = tenants.map(t => ({
     day: t.rent_due_day,
     text: `${t.full_name} — rent £${t.rent_amount}`,
@@ -464,21 +623,18 @@ function Calendar({ tenants }: { tenants: Tenant[] }) {
            : t.payment_status === 'overdue' ? 'bg-red-100 text-red-800'
            : 'bg-yellow-100 text-yellow-800'
   })).sort((a, b) => a.day - b.day)
-
   return (
     <div>
       <h1 className="text-2xl font-bold text-gray-900 mb-6">Calendar — {month}</h1>
       <div className="bg-white rounded-xl border border-gray-200 p-6">
         {events.length === 0
-          ? <p className="text-sm text-gray-400 text-center py-4">No events yet. Add tenants to see rent due dates.</p>
-          : <div className="space-y-3">
-              {events.map((e, i) => (
-                <div key={i} className="flex items-center gap-4 p-3 rounded-lg hover:bg-gray-50">
-                  <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center text-sm font-bold text-gray-600">{e.day}</div>
-                  <div className={`flex-1 text-sm font-medium px-3 py-2 rounded-lg ${e.color}`}>{e.text}</div>
-                </div>
-              ))}
-            </div>
+          ? <p className="text-sm text-gray-400 text-center py-4">No events yet.</p>
+          : events.map((e, i) => (
+              <div key={i} className="flex items-center gap-4 p-3 rounded-lg hover:bg-gray-50">
+                <div className="w-10 h-10 bg-gray-100 rounded-lg flex items-center justify-center text-sm font-bold text-gray-600">{e.day}</div>
+                <div className={`flex-1 text-sm font-medium px-3 py-2 rounded-lg ${e.color}`}>{e.text}</div>
+              </div>
+            ))
         }
       </div>
     </div>
@@ -489,11 +645,9 @@ function Calendar({ tenants }: { tenants: Tenant[] }) {
 function Documents({ tenants, landlordId }: { tenants: Tenant[], landlordId: string }) {
   const [docs, setDocs] = useState<Record<string, {id:string,name:string,doc_type:string}[]>>({})
   const [loading, setLoading] = useState(true)
-
   useEffect(() => {
     if (tenants.length === 0) { setLoading(false); return }
-    const supabase = createClient()
-    supabase.from('documents').select('*').eq('landlord_id', landlordId).then(({ data }) => {
+    createClient().from('documents').select('*').eq('landlord_id', landlordId).then(({ data }) => {
       const grouped: Record<string, {id:string,name:string,doc_type:string}[]> = {}
       tenants.forEach(t => grouped[t.id] = [])
       ;(data ?? []).forEach((d: {id:string,tenant_id:string,name:string,doc_type:string}) => {
@@ -503,14 +657,12 @@ function Documents({ tenants, landlordId }: { tenants: Tenant[], landlordId: str
       setLoading(false)
     })
   }, [tenants, landlordId])
-
   if (loading) return <div className="text-gray-400 text-sm">Loading...</div>
-
   return (
     <div>
       <h1 className="text-2xl font-bold text-gray-900 mb-6">Documents</h1>
       {tenants.length === 0
-        ? <div className="bg-white rounded-xl border border-gray-200 p-10 text-center text-gray-400">No tenants yet.</div>
+        ? <div className="bg-white rounded-xl border border-gray-200 p-12 text-center text-gray-400">No tenants yet.</div>
         : <div className="space-y-4">
             {tenants.map(t => (
               <div key={t.id} className="bg-white rounded-xl border border-gray-200 p-5">
@@ -520,15 +672,13 @@ function Documents({ tenants, landlordId }: { tenants: Tenant[], landlordId: str
                 </div>
                 {(docs[t.id] ?? []).length === 0
                   ? <p className="text-sm text-red-400">No documents uploaded yet.</p>
-                  : <div className="space-y-2">
-                      {(docs[t.id] ?? []).map(d => (
-                        <div key={d.id} className="flex items-center gap-3 p-2 bg-gray-50 rounded-lg">
-                          <span className="text-lg">{d.doc_type === 'PDF' ? '📄' : '🖼️'}</span>
-                          <span className="text-sm text-gray-700 flex-1">{d.name}</span>
-                          <span className="text-xs text-green-600 font-medium">✅</span>
-                        </div>
-                      ))}
-                    </div>
+                  : (docs[t.id] ?? []).map(d => (
+                      <div key={d.id} className="flex items-center gap-3 p-2 bg-gray-50 rounded-lg">
+                        <span>{d.doc_type === 'PDF' ? '📄' : '🖼️'}</span>
+                        <span className="text-sm text-gray-700 flex-1">{d.name}</span>
+                        <span className="text-xs text-green-600">✅</span>
+                      </div>
+                    ))
                 }
               </div>
             ))}
